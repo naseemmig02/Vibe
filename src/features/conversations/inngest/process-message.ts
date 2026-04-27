@@ -1,4 +1,4 @@
-import { createAgent, anthropic, createNetwork } from '@inngest/agent-kit';
+import { createAgent, createNetwork, openai } from '@inngest/agent-kit';
 
 import { inngest } from "@/inngest/client";
 import { Id } from "../../../../convex/_generated/dataModel";
@@ -29,6 +29,7 @@ interface MessageEvent {
 export const processMessage = inngest.createFunction(
   {
     id: "process-message",
+    retries: 5,
     cancelOn: [
       {
         event: "message/cancel",
@@ -114,39 +115,47 @@ export const processMessage = inngest.createFunction(
       conversation.title === DEFAULT_CONVERSATION_TITLE;
 
     if (shouldGenerateTitle) {
-       const titleAgent = createAgent({
-        name: "title-generator",
-        system: TITLE_GENERATOR_SYSTEM_PROMPT,
-        model: anthropic({
-          model: "claude-3-5-haiku-20241022",
-          defaultParameters: { temperature: 0, max_tokens: 50 },
-        }),
-       });
+      try {
+        // Add a small delay to avoid immediate rate limits
+        await step.sleep("delay-before-title-gen", "2s");
 
-       const { output } = await titleAgent.run(message, { step });
+        const titleAgent = createAgent({
+           name: "title-generator",
+           system: TITLE_GENERATOR_SYSTEM_PROMPT,
+           model: openai({
+             model: "gpt-4o-mini",
+             apiKey: process.env.OPENAI_API_KEY,
+           }),
+         });
 
-       const textMessage = output.find(
-        (m) => m.type === "text" && m.role === "assistant"
-      );
+        const { output } = await titleAgent.run(message, { step });
 
-      if (textMessage?.type === "text") {
-         const title = 
-          typeof textMessage.content === "string"
-            ? textMessage.content.trim()
-            : textMessage.content
-              .map((c) => c.text)
-              .join("")
-              .trim();
+        const textMessage = output.find(
+          (m) => m.type === "text" && m.role === "assistant"
+        );
 
-        if (title) {
-          await step.run("update-conversation-title", async () => {
-            await convex.mutation(api.system.updateConversationTitle, {
-              internalKey,
-              conversationId,
-              title,
+        if (textMessage?.type === "text") {
+          const title =
+            typeof textMessage.content === "string"
+              ? textMessage.content.trim()
+              : textMessage.content
+                .map((c) => c.text)
+                .join("")
+                .trim();
+
+          if (title) {
+            await step.run("update-conversation-title", async () => {
+              await convex.mutation(api.system.updateConversationTitle, {
+                internalKey,
+                conversationId,
+                title,
+              });
             });
-          });
+          }
         }
+      } catch (error) {
+        console.error("Title generation failed due to quota, skipping...", error);
+        // We don't throw here to allow the main coding agent to proceed
       }
     }
 
@@ -155,9 +164,9 @@ export const processMessage = inngest.createFunction(
       name: "polaris",
       description: "An expert AI coding assistant",
       system: systemPrompt,
-       model: anthropic({
-        model: "claude-opus-4-20250514",
-        defaultParameters: { temperature: 0.3, max_tokens: 16000 }
+       model: openai({
+        model: "gpt-4o",
+        apiKey: process.env.OPENAI_API_KEY,
        }),
        tools: [
         createListFilesTool({ internalKey, projectId }),

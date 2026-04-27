@@ -1,7 +1,11 @@
 import { generateText } from "ai";
 import { inngest } from "./client";
-import { anthropic } from "@ai-sdk/anthropic";
 import { firecrawl } from "@/lib/firecrawl";
+import { createOpenAI } from "@ai-sdk/openai";
+ 
+const openai = createOpenAI({
+  apiKey: process.env.OPENAI_API_KEY,
+});
 
 const URL_REGEX = /https?:\/\/[^\s]+/g;
 
@@ -34,7 +38,7 @@ export const demoGenerate = inngest.createFunction(
 
     await step.run("generate-text", async () => {
       return await generateText({
-        model: anthropic('claude-3-haiku-20240307'),
+        model: openai('gpt-4o-mini'),
         prompt: finalPrompt,
         experimental_telemetry: {
           isEnabled: true,
